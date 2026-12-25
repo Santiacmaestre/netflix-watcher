@@ -23,6 +23,63 @@ def extract_links(text):
     urls = re.findall(url_pattern, text)
     return urls
 
+# Netflix no longer exposes a stable data-uia on this button, so match its label.
+# "confirm" covers both "Confirmar actualización" and "Confirm update".
+CONFIRM_BUTTON = (
+    By.XPATH,
+    '//*[@data-uia="set-primary-location-action"]'
+    ' | //*[self::button or @role="button"]'
+    '[starts-with(translate(normalize-space(.), "CONFIRM", "confirm"), "confirm")]'
+)
+SUCCESS_HEADINGS = ("actualizaste tu hogar", "updated your netflix household")
+
+
+def page_headings(driver):
+    """Returns the visible headings of the current page"""
+    return driver.execute_script(
+        "return [...document.querySelectorAll('h1,h2,h3')]"
+        ".map(e => e.innerText.trim()).filter(Boolean)"
+    )
+
+
+def page_buttons(driver):
+    """Returns label and data-uia of every button on the current page"""
+    return driver.execute_script(
+        "return [...document.querySelectorAll('button,[role=button]')]"
+        ".map(e => `${e.innerText.trim()} [${e.getAttribute('data-uia')}]`)"
+    )
+
+
+def is_updated(driver):
+    """Checks whether Netflix shows the household updated page"""
+    text = " ".join(page_headings(driver)).lower()
+    return any(heading in text for heading in SUCCESS_HEADINGS)
+
+
+def confirm_household(driver):
+    """Clicks the confirm button and waits for Netflix to acknowledge it"""
+    try:
+        print("Waiting for confirmation button to be clickable...")
+        element = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable(CONFIRM_BUTTON)
+        )
+        print("Clicking the confirmation button...")
+        element.click()
+    except TimeoutException:
+        print("Error: confirmation button not found.")
+    else:
+        try:
+            WebDriverWait(driver, 20).until(is_updated)
+            print("Household update confirmed by Netflix.")
+            return True
+        except TimeoutException:
+            print("Error: clicked, but Netflix did not show the success page.")
+
+    print("Page headings:", page_headings(driver))
+    print("Page buttons:", page_buttons(driver))
+    return False
+
+
 def open_link_with_selenium(body):
     """Opens Selenium and clicks a button to confirm connection"""
     print("Extracting links from email body...")
@@ -41,26 +98,13 @@ def open_link_with_selenium(body):
                 options=options
             )
 
-            print("Navigating to confirmation link...")
-            driver.get(link)
-            time.sleep(3)  # Give the page time to load
-
             try:
-                print("Waiting for confirmation button to be clickable...")
-                element = WebDriverWait(driver, 10).until(
-                    EC.element_to_be_clickable((
-                        By.CSS_SELECTOR, '[data-uia="set-primary-location-action"]'
-                    ))
-                )
-                print("Clicking the confirmation button...")
-                element.click()
-                print("Confirmation button clicked successfully.")
-            except TimeoutException as exception:
-                print("Error: Timed out waiting for confirmation button.", exception)
-
-            time.sleep(3)
-            print("Closing Selenium browser.")
-            driver.quit()
+                print("Navigating to confirmation link...")
+                driver.get(link)
+                confirm_household(driver)
+            finally:
+                print("Closing Selenium browser.")
+                driver.quit()
         else:
             print("This link does not match the confirmation URL pattern.")
 
